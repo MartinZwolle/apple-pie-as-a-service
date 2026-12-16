@@ -12,6 +12,8 @@ NAME = os.getenv("RECIPIENT_NAME", "Appeltaartliefhebber")
 os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
 with closing(sqlite3.connect(DB)) as db:
     db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP, delivered INTEGER DEFAULT 0, notified INTEGER DEFAULT 0)")
+    if "slack_notified" not in [r[1] for r in db.execute("PRAGMA table_info(orders)")]:
+        db.execute("ALTER TABLE orders ADD COLUMN slack_notified INTEGER DEFAULT 0")
     db.commit()
 
 def authorize(request):
@@ -29,15 +31,15 @@ def check_post(request):
 def home(request: Request):
     user = authorize(request)
     with closing(sqlite3.connect(DB)) as db:
-        rows = db.execute("SELECT id,kind,created,delivered,notified FROM orders ORDER BY id DESC").fetchall()
+        rows = db.execute("SELECT id,kind,created,delivered,notified,slack_notified FROM orders ORDER BY id DESC").fetchall()
     used = sum(r[1]=="pie" for r in rows)
     tests = sum(r[1]=="test" for r in rows)
     stamps = "".join(f'<span class="stamp {"used" if i<used else ""}">{"✓" if i<used else i+1}</span>' for i in range(10))
     history = ""
-    for i,k,d,done,sent in rows:
+    for i,k,d,done,sent,slack_sent in rows:
         status = "Test" if k=="test" else ("Gebakken" if done else "Aangevraagd")
         action = f'<form method="post" action="/deliver/{i}"><button>Gebakken!</button></form>' if user==os.getenv("BAKER_USER") and k=="pie" and not done else ""
-        history += f'<li>PIE-{i:03d} · {status} · {escape(d)} UTC {"· Alarm niet bevestigd" if not sent else ""}{action}</li>'
+        history += f'<li>PIE-{i:03d} · {status} · {escape(d)} UTC {"· Alarm niet bevestigd" if not sent else ""}{"· Slack niet bevestigd" if not slack_sent else ""}{action}</li>'
     piebutton = '<form method="post" action="/request/pie" onsubmit="return confirm(\'Een appeltaart bestellen?\')"><button>Ik wil appeltaart!</button></form>' if used<10 else '<p>Alle appeltaarten zijn besteld!</p>'
     testbutton = f'<form method="post" action="/request/test"><button class="secondary">Test het appeltaartalarm ({2-tests})</button></form>' if tests<2 else ""
     return f"""<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Appeltaartcentrale</title><style>
@@ -61,6 +63,16 @@ def order(kind: str, request: Request):
             with urllib.request.urlopen(urllib.request.Request(WEBHOOK,data=payload,headers={"Content-Type":"application/json"}),timeout=10) as response:
                 if 200 <= response.status < 300:
                     db.execute("UPDATE orders SET notified=1 WHERE id=?", (i,))
+                    db.commit()
+        except Exception:
+            pass
+        try:
+            label = "TEST – " if kind == "test" else ""
+            message = f"🚨 {label}P1 – CRITICAL APPLE PIE SHORTAGE\nIncident: PIE-{i:03d}\nRemaining credits: {remaining}/10\n" + ("No actual apple pie is required to resolve this incident." if kind == "test" else "Required action: Bake apple pie. SLA: As soon as humanly possible.")
+            slack_payload = json.dumps({"text": message}).encode()
+            with urllib.request.urlopen(urllib.request.Request(os.environ["SLACK_WEBHOOK_URL"], data=slack_payload, headers={"Content-Type":"application/json"}), timeout=10) as response:
+                if 200 <= response.status < 300:
+                    db.execute("UPDATE orders SET slack_notified=1 WHERE id=?", (i,))
                     db.commit()
         except Exception:
             pass
