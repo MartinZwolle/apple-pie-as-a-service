@@ -7,5 +7,12 @@ services:
       - pie-data:/data
     expose:
       - "8000"
+    networks:
+      - proxy
+
 volumes:
   pie-data:
+
+networks:
+  proxy:
+    external: true
