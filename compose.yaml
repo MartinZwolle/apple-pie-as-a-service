@@ -1,0 +1,11 @@
+services:
+  apple-pie:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - pie-data:/data
+    expose:
+      - "8000"
+volumes:
+  pie-data:
