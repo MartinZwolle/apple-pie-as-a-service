@@ -2,7 +2,7 @@ services:
   apple-pie:
     build: .
     restart: unless-stopped
-    env_file: .env
+    env_file: ${STACK_ENV_FILE:-.env}
     volumes:
       - pie-data:/data
     expose:
